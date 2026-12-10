@@ -276,6 +276,37 @@ def get_renewal_days_remaining(page):
     return None
 
 
+def start_server_if_offline(page):
+    """Start the server when its detail page reports an Offline status."""
+    try:
+        offline = page.get_by_text("Offline", exact=True)
+        if offline.count() == 0 or not offline.first.is_visible():
+            log("服务器状态不是 Offline，无需启动")
+            return
+
+        start_btn = page.get_by_role("button", name="Start", exact=True)
+        if start_btn.count() == 0:
+            start_btn = page.locator('button:has-text("Start")')
+        if start_btn.count() == 0 or not start_btn.first.is_visible():
+            warn("服务器显示 Offline，但未找到可见的 Start 按钮")
+            return
+        if start_btn.first.is_disabled():
+            warn("服务器显示 Offline，但 Start 按钮当前不可用")
+            return
+
+        start_btn.first.click()
+        log("服务器状态为 Offline，已点击 Start，等待状态更新...")
+        for _ in range(10):
+            page.wait_for_timeout(2000)
+            offline = page.get_by_text("Offline", exact=True)
+            if offline.count() == 0 or not offline.first.is_visible():
+                log("服务器已不再显示 Offline")
+                return
+        warn("已点击 Start，但等待后页面仍显示 Offline，请检查面板状态")
+    except Exception as e:
+        warn(f"检查或启动服务器时发生异常: {e}")
+
+
 def renew_server(page, url):
     full_url = url if url.startswith("http") else f"{PANEL_URL.rstrip('/')}{url}"
     log(f"打开服务器详情页: {full_url}")
@@ -287,6 +318,7 @@ def renew_server(page, url):
         log(f"距离到期还剩 {days_left} 天")
         if days_left >= 13:
             log("剩余天数充足，无需续期，跳过当前服务器")
+            start_server_if_offline(page)
             return True
     else:
         warn("未能读取到剩余天数，继续尝试查找续期按钮")
@@ -301,11 +333,13 @@ def renew_server(page, url):
 
     if target_btn is None:
         warn(f"未在 {full_url} 找到续期按钮")
+        start_server_if_offline(page)
         return False
 
     try:
         if target_btn.is_disabled():
             log("续期按钮当前不可点击（可能已达 Maximum 14 days reached），跳过")
+            start_server_if_offline(page)
             return False
     except Exception:
         pass
@@ -338,6 +372,7 @@ def renew_server(page, url):
         else:
             log(f"剩余天数显示异常（从 {days_left} 变为 {days_left_after}），请以实际面板为准")
 
+    start_server_if_offline(page)
     return True
 
 
